@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+
+# Build and test output
+*.tsbuildinfo
+*.tgz
+coverage/
+test-results/
+playwright-report/
+
+# Local agent files (AGENTS.md and CLAUDE.md stay tracked)
+.pi/
+.claude/
+.codex/
+.cursor/
+.agents/
+CLAUDE.local.md
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+
+# Logs, editors and OS
+*.log
+*.swp
+.idea/
+.vscode/
+.DS_Store
