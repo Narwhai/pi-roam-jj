@@ -64,9 +64,31 @@ export const Undo = union([
 ]);
 export type Undo = Static<typeof Undo>;
 
+/**
+ * What pushing a local bookmark to a remote would do there: create it (`add`), move it (`forward`: only new commits;
+ * `backward` and `sideways`: `lost` commits leave it), delete it. `conflict` and `untracked` can't be pushed as they are.
+ */
+export const Unpushed = obj({
+	name: str(),
+	remote: str(),
+	change: oneOf("add", "forward", "backward", "sideways", "delete", "conflict", "untracked"),
+	/** Where it stands here; `null`: deleted, or in several places. */
+	commit: union([CommitId, nul()]),
+	added: int({ min: 0 }),
+	lost: int({ min: 0 }),
+});
+export type Unpushed = Static<typeof Unpushed>;
+
+/** The remote's main line (jj's `trunk()`): how many of its commits the working copy lacks, and how many it adds. */
+export const Trunk = obj({ commit: CommitId, name: str(), missing: int({ min: 0 }), own: int({ min: 0 }) });
+export type Trunk = Static<typeof Trunk>;
+
 export const Graph = obj({
 	root: str(),
 	rows: arr(GraphRow),
+	remotes: arr(str()),
+	unpushed: arr(Unpushed),
+	trunk: union([Trunk, nul()]),
 	/** Every local bookmark, in the graph or not. */
 	bookmarks: arr(str()),
 	undo: Undo,
@@ -95,17 +117,46 @@ export const Operation = union([
 	obj({ kind: lit("edit"), target: Target }),
 	obj({ kind: lit("abandon"), target: Target }),
 	obj({ kind: lit("squash"), target: Target, into: Target, message: Message }),
+	/**
+	 * Moves the commit (`one`), it and what stands on it (`descendants`), or all of its branch that `to` doesn't have
+	 * (`branch`): on top of `to`, or between `to` and its children (`after`) or its parents (`before`).
+	 */
+	obj({
+		kind: lit("move"),
+		target: Target,
+		what: oneOf("one", "descendants", "branch"),
+		place: oneOf("onto", "after", "before"),
+		to: Target,
+	}),
 	obj({ kind: lit("bookmark-create"), target: Target, name: Bookmark }),
 	obj({ kind: lit("bookmark-move"), target: Target, name: Bookmark, backwards: bool() }),
 	obj({ kind: lit("bookmark-rename"), name: Bookmark, to: Bookmark }),
 	obj({ kind: lit("bookmark-delete"), name: Bookmark }),
+	/** Gets what is new on the default remote; local commits stay where they are. */
+	obj({ kind: lit("fetch") }),
+	/** Moves the working copy's branch onto the remote's main line, as the reader saw it (`onto`). */
+	obj({ kind: lit("restack"), onto: CommitId }),
+	/** Pushes bookmarks, each refused once it stands elsewhere than the reader saw (`commit`; `null`: deleted). */
+	obj({
+		kind: lit("push"),
+		remote: str({ min: 1, max: 200 }),
+		bookmarks: arr(obj({ name: Bookmark, commit: union([CommitId, nul()]) }), { min: 1, max: 200 }),
+	}),
 	obj({ kind: lit("undo"), operation: str({ pattern: "^[0-9a-f]{16,128}$" }) }),
 ]);
 export type Operation = Static<typeof Operation>;
 
-/** `backwards`: nothing was done, the bookmark would leave commits behind; ask, then send `backwards: true`. */
-export const Outcome = obj({ kind: oneOf("done", "backwards") });
+/**
+ * `backwards`: nothing was done, the bookmark would leave commits behind; ask, then send `backwards: true`.
+ * `behind`: other workspaces whose working copy was rewritten and whose files couldn't be brought along.
+ * `said`: what jj and the remote answered to a fetch or a push.
+ */
+export const Outcome = obj({ kind: oneOf("done", "backwards"), behind: arr(str()), said: str() });
 export type Outcome = Static<typeof Outcome>;
+
+/** A repository's working copies: its main folder's name, and the folder of each workspace found. */
+export const Repository = obj({ name: str(), places: arr(obj({ root: str(), label: str() })) });
+export type Repository = Static<typeof Repository>;
 
 const At = { at: LocationInput };
 
@@ -118,6 +169,8 @@ export const Repo = jjPlugin.remote("repo", {
 	methods: {
 		/** The graph of the repository holding the folder; `null` outside any. Records the files on disk, as `jj log` does. */
 		graph: method(obj(At), union([Graph, nul()])),
+		/** The repositories right inside the folder, and the workspaces of the ones holding it and `shown`. */
+		repositories: method(obj({ ...At, shown: opt(str({ min: 1, max: 4096 })) }), arr(Repository)),
 		files: method(obj({ ...At, commit: CommitId }), obj({ files: arr(ChangedFile), cut: bool() })),
 		patch: method(
 			obj({ ...At, commit: CommitId, path: RepoPath, previous: opt(RepoPath) }),

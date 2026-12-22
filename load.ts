@@ -1,14 +1,14 @@
 // What the pane reads from the machine: asked again as its key changes, the answer before shown meanwhile (`stale`).
 
 import { type Context, type SessionId, withAbortSignal } from "@earendil-works/pi-roam/v1";
-import type { ConversationKey, Location } from "@earendil-works/pi-roam/v1/harness";
+import type { ConversationKey, LocationInput } from "@earendil-works/pi-roam/v1/harness";
 import { type Held, useAction } from "@earendil-works/pi-roam/v1/web";
 import { useSessionAgent } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Repo } from "./contract.ts";
 
 /** The repository's methods, and where it is. */
-export type RepoAccess = { readonly repo: Held<typeof Repo>["plain"]; readonly at: Location };
+export type RepoAccess = { readonly repo: Held<typeof Repo>["plain"]; readonly at: LocationInput };
 
 export type Loaded<Key, T> =
 	| { readonly kind: "loading" }

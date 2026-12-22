@@ -3,7 +3,7 @@
 	"name": "roman.jj",
 	"version": "0.1.0",
 	"title": "JJ",
-	"description": "A session's Jujutsu repository beside Chat: the commit graph, diffs, and the everyday operations (describe, new, edit, squash, abandon, bookmarks, undo).",
+	"description": "A session's Jujutsu repository beside Chat: the commit graph, diffs, and the everyday operations (describe, new, edit, move, squash, abandon, bookmarks, pull, push, undo).",
 	"icon": "call_split",
 	"requires": ["pi.environments", "pi.files", "pi.harness", "pi.sessions", "pi.transcript"]
 }

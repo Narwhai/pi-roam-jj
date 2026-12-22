@@ -5,6 +5,7 @@ import { Button, Input, Text, TextArea } from "@earendil-works/elanor-react";
 import { EditIcon, LockIcon, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { type FormEvent, type ReactNode, useState } from "react";
 import type { Commit, Operation, Target } from "./contract.ts";
+import { ancestors, likely, likelyTo, type Move, moved } from "./family.ts";
 import styles from "./jj.module.css";
 import { messages } from "./messages.ts";
 import { ChangeId } from "./pane.tsx";
@@ -18,14 +19,21 @@ type Props = {
 	readonly bookmarks: readonly string[];
 	readonly busy: boolean;
 	readonly run: Run;
+	/** Where the commit was dropped, to be confirmed in the form. */
+	readonly dropped: Dropped | undefined;
 };
+
+/** A commit dropped on another, or beside it. */
+export type Dropped = { readonly commit: string; readonly to: string; readonly place: Move["place"] };
 
 const targetOf = (commit: Commit): Target => ({ change: commit.change, commit: commit.commit });
 
 export function Actions(props: Props) {
 	const { commit, busy, run } = props;
 	const { t } = useMessages(messages);
-	const [form, setForm] = useState<"squash" | "abandon" | "bookmarks">();
+	const [form, setForm] = useState<"move" | "squash" | "abandon" | "bookmarks" | undefined>(
+		props.dropped === undefined ? undefined : "move",
+	);
 	const target = targetOf(commit);
 	const close = () => setForm(undefined);
 	const toggle = (name: typeof form) => setForm(form === name ? undefined : name);
@@ -64,7 +72,7 @@ export function Actions(props: Props) {
 				>
 					{t("edit")}
 				</Button>
-				{(["squash", "bookmarks", "abandon"] as const).map((name) => (
+				{(["move", "squash", "bookmarks", "abandon"] as const).map((name) => (
 					<Button
 						aria-expanded={form === name}
 						density="compact"
@@ -78,6 +86,7 @@ export function Actions(props: Props) {
 					</Button>
 				))}
 			</div>
+			{form === "move" && !commit.immutable ? <MoveForm {...props} close={close} /> : null}
 			{form === "squash" && !commit.immutable ? <Squash {...props} close={close} /> : null}
 			{form === "bookmarks" ? <Bookmarks {...props} /> : null}
 			{form === "abandon" && !commit.immutable ? (
@@ -188,6 +197,105 @@ function Form({ onSubmit, children }: { readonly onSubmit: () => void; readonly 
 	);
 }
 
+const nameOf = (commit: Commit, none: string) =>
+	`${commit.prefix}${commit.rest} ${commit.description.split("\n")[0] || none}`;
+
+function MoveForm({ commit, commits, busy, run, dropped, close }: Props & { readonly close: () => void }) {
+	const { t } = useMessages(messages);
+	const [pickedWhat, setWhat] = useState<Move["what"]>();
+	const [place, setPlace] = useState<Move["place"]>(dropped?.place ?? "onto");
+	const [pickedTo, setTo] = useState(dropped?.to);
+	const rest = commits.filter((each) => each.commit !== commit.commit);
+	const to = rest.find((each) => each.commit === pickedTo) ?? likelyTo(commits, commit.commit);
+	if (to === undefined)
+		return (
+			<div className={styles.form}>
+				<Text>{t("moveNowhere")}</Text>
+			</div>
+		);
+	const what = pickedWhat ?? likely(commits, commit.commit, to.commit);
+	const taken = moved(commits, commit.commit, what, to.commit);
+	const workspaces = commits
+		.filter((each) => taken.has(each.commit) && !each.current)
+		.flatMap((each) => each.workspaces);
+	return (
+		<Form
+			onSubmit={() =>
+				void run({ kind: "move", target: targetOf(commit), what, place, to: targetOf(to) }, targetOf(commit)).then(
+					(done) => (done === "done" ? close() : undefined),
+				)
+			}
+		>
+			<Choice
+				label={t("moveWhat")}
+				onPick={setWhat}
+				options={{ branch: t("moveBranch"), descendants: t("moveDescendants"), one: t("moveOne") }}
+				value={what}
+			/>
+			<Choice
+				label={t("movePlace")}
+				onPick={setPlace}
+				options={{ onto: t("moveOnto"), after: t("moveAfter"), before: t("moveBefore") }}
+				value={place}
+			/>
+			<label className={styles.field}>
+				{t("moveTo")}
+				<select
+					aria-label={t("moveTo")}
+					className={styles.select}
+					onChange={(event) => setTo(event.currentTarget.value)}
+					value={to.commit}
+				>
+					{rest.map((each) => (
+						<option key={each.commit} value={each.commit}>
+							{nameOf(each, t("noDescription"))}
+							{each.bookmarks.length === 0 ? "" : ` (${each.bookmarks.map(({ name }) => name).join(", ")})`}
+						</option>
+					))}
+				</select>
+			</label>
+			<Text className={styles.hint}>
+				{t("moveCount", taken.size)}
+				{workspaces.length === 0 ? "" : ` ${t("moveWorkspaces", workspaces.join(", "))}`}
+			</Text>
+			<div className={styles.buttons}>
+				<Button density="compact" disabled={busy} hierarchy="primary" type="submit">
+					{t("moveDo")}
+				</Button>
+				<Button density="compact" hierarchy="tertiary" onClick={close}>
+					{t("cancel")}
+				</Button>
+			</div>
+		</Form>
+	);
+}
+
+/** One of a few, each with its label. */
+function Choice<Key extends string>(props: {
+	readonly label: string;
+	readonly value: Key;
+	readonly options: Readonly<Record<Key, string>>;
+	readonly onPick: (key: Key) => void;
+}) {
+	return (
+		<label className={styles.field}>
+			{props.label}
+			<select
+				aria-label={props.label}
+				className={styles.select}
+				onChange={(event) => props.onPick(event.currentTarget.value as Key)}
+				value={props.value}
+			>
+				{(Object.keys(props.options) as Key[]).map((key) => (
+					<option key={key} value={key}>
+						{props.options[key]}
+					</option>
+				))}
+			</select>
+		</label>
+	);
+}
+
 function Squash({ commit, commits, busy, run, close }: Props & { readonly close: () => void }) {
 	const { t } = useMessages(messages);
 	const others = commits.filter((each) => !each.immutable && each.commit !== commit.commit);
@@ -214,13 +322,14 @@ function Squash({ commit, commits, busy, run, close }: Props & { readonly close:
 			<label className={styles.field}>
 				{t("squashInto")}
 				<select
+					aria-label={t("squashInto")}
 					className={styles.select}
 					onChange={(event) => setPicked(event.currentTarget.value)}
 					value={into.commit}
 				>
 					{others.map((each) => (
 						<option key={each.commit} value={each.commit}>
-							{`${each.prefix}${each.rest} ${each.description.split("\n")[0] || t("noDescription")}`}
+							{nameOf(each, t("noDescription"))}
 						</option>
 					))}
 				</select>
@@ -246,14 +355,19 @@ function Squash({ commit, commits, busy, run, close }: Props & { readonly close:
 	);
 }
 
-function Bookmarks({ commit, bookmarks, busy, run }: Props) {
+function Bookmarks({ commit, commits, bookmarks, busy, run }: Props) {
 	const { t } = useMessages(messages);
 	const target = targetOf(commit);
 	const [name, setName] = useState("");
 	const [picked, setPicked] = useState<string>();
 	const [backwards, setBackwards] = useState<string>();
 	const elsewhere = bookmarks.filter((each) => !commit.bookmarks.some((own) => own.name === each));
-	const moving = elsewhere.find((each) => each === picked) ?? elsewhere[0];
+	// The one to bring up to a commit stacked on it: the nearest below, the graph listing newer commits first.
+	const below = ancestors(commits, commit.commit);
+	const behind = commits
+		.filter((each) => below.has(each.commit) && each.commit !== commit.commit)
+		.flatMap((each) => each.bookmarks.map(({ name }) => name));
+	const moving = [picked, ...behind, ...elsewhere].find((each) => each !== undefined && elsewhere.includes(each));
 	const move = async (which: string, anyway: boolean) => {
 		const done = await run({ kind: "bookmark-move", target, name: which, backwards: anyway });
 		setBackwards(done === "backwards" ? which : undefined);

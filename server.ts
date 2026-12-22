@@ -9,6 +9,7 @@ import { placeReachNow } from "@earendil-works/pi-roam/v1/server/files";
 import { Repo } from "./contract.ts";
 import { operate, readFiles, readGraph, readPatch, rootOf } from "./jj.ts";
 import { messages } from "./messages.ts";
+import { repositories } from "./repositories.ts";
 
 const PRESENT: Admission<Record<string, never>> = allow({});
 const NOT_HERE: Admission<never> = deny("jj: not present in this session", messages.message("notPresent"));
@@ -22,8 +23,8 @@ export default defineFacet((host) => {
 			const things = self.get(Things, {});
 			const keep = self.registry(MachineConnections);
 			type Ctx = Parameters<typeof placeReachNow>[3];
-			/** The machine and the repository's root there, the caller's reach read anew at each call. */
-			const find = async (at: LocationInput, ctx: Ctx) => {
+			/** The machine and the folder there, the caller's reach read anew at each call; no folder where there is none. */
+			const reached = async (at: LocationInput, ctx: Ctx) => {
 				const reach = await placeReachNow(things, { workspace: session, machine: at.machine }, caller, ctx);
 				if (reach.kind === "none") throw forbidden(reach.denial.text, { message: reach.denial.message });
 				if (reach.kind !== "use") throw forbidden("jj: needs Use", { message: messages.message("needsUse") });
@@ -37,9 +38,14 @@ export default defineFacet((host) => {
 				});
 				if (on === undefined) throw unreachable("unknown");
 				const folder = await placedFolder(on.env, at.folder, ctx);
-				if (!folder.ok) return undefined;
-				const root = await rootOf(on.env, folder.value, ctx);
-				return root === undefined ? undefined : { env: on.env, root };
+				return { env: on.env, folder: folder.ok ? folder.value : undefined };
+			};
+			/** As `reached`, with the root of the repository holding the folder; none outside any. */
+			const find = async (at: LocationInput, ctx: Ctx) => {
+				const { env, folder } = await reached(at, ctx);
+				if (folder === undefined) return undefined;
+				const root = await rootOf(env, folder, ctx);
+				return root === undefined ? undefined : { env, root };
 			};
 			const must = async (at: LocationInput, ctx: Ctx) => {
 				const found = await find(at, ctx);
@@ -53,6 +59,10 @@ export default defineFacet((host) => {
 				graph: async ({ at }, ctx) => {
 					const found = await find(at, ctx);
 					return found === undefined ? null : readGraph(found.env, found.root, ctx);
+				},
+				repositories: async ({ at, shown }, ctx) => {
+					const { env, folder } = await reached(at, ctx);
+					return repositories(env, folder, shown, ctx);
 				},
 				files: async ({ at, commit }, ctx) => {
 					const { env, root } = await must(at, ctx);
